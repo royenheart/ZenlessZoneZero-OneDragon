@@ -82,26 +82,34 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="监听端口")
     parser.add_argument(
         "--controller",
-        choices=("auto", "browser_cdp", "pc"),
+        choices=("auto", "linux_x11", "browser_cdp", "pc"),
         default="auto",
-        help="控制器模式：auto(Linux默认browser_cdp, Windows默认pc)、browser_cdp 或 pc",
+        help="控制器模式：auto、linux_x11(Wine/Proton+Xvfb)、browser_cdp 或 pc",
     )
     parser.add_argument("--cdp-url", default=None, help="Chrome 远程调试 HTTP 地址（默认 http://127.0.0.1:9222）")
     parser.add_argument("--browser-url", default=None, help="浏览器云游戏入口 URL")
     parser.add_argument("--url-match", default=None, help="匹配云游戏标签页的 URL 子串")
+    parser.add_argument("--x11-display", default=None, help="Linux X11 / Xvfb 显示号（例如 :99）")
+    parser.add_argument("--launch-cmd", default=None, help="Linux X11 模式自动拉起游戏的命令")
+    parser.add_argument("--win-title", default=None, help="覆盖游戏窗口标题匹配关键字（如 云·绝区零）")
     parser.add_argument("--no-telemetry", action="store_true", help="禁用遥测上报（设置 OD_DISABLE_TELEMETRY=1）")
     args = parser.parse_args()
 
-    if args.controller == "browser_cdp" or (args.controller == "auto" and sys.platform != "win32"):
-        os.environ["OD_CONTROLLER_MODE"] = "browser_cdp"
-    elif args.controller == "pc":
-        os.environ["OD_CONTROLLER_MODE"] = "pc"
+    if args.controller in {"linux_x11", "browser_cdp", "pc"}:
+        os.environ["OD_CONTROLLER_MODE"] = args.controller
+    # args.controller == "auto" 时保留已导出的 OD_CONTROLLER_MODE 与账号配置，交由 ZContext 统一解析
     if args.cdp_url:
         os.environ["OD_CDP_URL"] = args.cdp_url
     if args.browser_url:
         os.environ["OD_BROWSER_GAME_URL"] = args.browser_url
     if args.url_match:
         os.environ["OD_BROWSER_URL_MATCH"] = args.url_match
+    if args.x11_display:
+        os.environ["OD_X11_DISPLAY"] = args.x11_display
+    if args.launch_cmd:
+        os.environ["OD_LINUX_GAME_CMD"] = args.launch_cmd
+    if args.win_title:
+        os.environ["OD_WIN_TITLE"] = args.win_title
     if args.no_telemetry:
         os.environ["OD_DISABLE_TELEMETRY"] = "1"
 

@@ -794,7 +794,10 @@ class ZzzBackendContext:
             raise BackendNotReadyError('游戏窗口未就绪')
         use_cb = self._resolve_use_clipboard(use_clipboard)
         controller.active_window()
-        if sys.platform != 'win32' or hasattr(controller, 'open_browser_game'):
+        if hasattr(controller, 'open_linux_game'):
+            controller.input_str(text)
+            method = 'x11_keyboard'
+        elif sys.platform != 'win32' or hasattr(controller, 'open_browser_game'):
             controller.input_str(text)
             method = 'cdp_insert_text'
         elif use_cb:

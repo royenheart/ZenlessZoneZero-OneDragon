@@ -8,6 +8,7 @@ class GamePlatformEnum(Enum):
 
     PC = ConfigItem('PC')
     BROWSER_CDP = ConfigItem('Browser CDP', 'browser_cdp')
+    LINUX_X11 = ConfigItem('Linux X11 / Xvfb', 'linux_x11')
 
 
 class GameLanguageEnum(Enum):
@@ -87,6 +88,22 @@ class GameAccountConfig(YamlConfig):
     @browser_url_match.setter
     def browser_url_match(self, new_value: str) -> None:
         self.update('browser_url_match', new_value)
+
+    @property
+    def x11_display(self) -> str:
+        return self.get('x11_display', ':99')
+
+    @x11_display.setter
+    def x11_display(self, new_value: str) -> None:
+        self.update('x11_display', new_value)
+
+    @property
+    def linux_launch_cmd(self) -> str:
+        return self.get('linux_launch_cmd', '')
+
+    @linux_launch_cmd.setter
+    def linux_launch_cmd(self, new_value: str) -> None:
+        self.update('linux_launch_cmd', new_value)
 
     @property
     def game_region(self) -> str:

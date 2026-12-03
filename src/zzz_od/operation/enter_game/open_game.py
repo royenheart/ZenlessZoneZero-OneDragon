@@ -22,6 +22,12 @@ class OpenGame(Operation):
     @operation_node(name='打开游戏', is_start_node=True, screenshot_before_round=False)
     def open_game(self) -> OperationRoundResult:
         """禁用自动 HDR + 启动游戏 exe（或浏览器 CDP 模式打开云游戏页）。"""
+        if hasattr(self.ctx.controller, 'open_linux_game'):
+            log.info('Linux X11 模式：检查或通过启动命令打开游戏窗口')
+            if self.ctx.controller.open_linux_game():
+                return self.round_success('已触发 Linux X11 游戏窗口启动', wait=3)
+            return self.round_fail('未发现游戏窗口且未配置 Linux 启动命令（请先启动云·绝区零或设置 OD_LINUX_GAME_CMD）')
+
         if hasattr(self.ctx.controller, 'open_browser_game'):
             log.info('浏览器 CDP 模式：尝试打开或切换至云游戏标签页')
             if self.ctx.controller.open_browser_game():

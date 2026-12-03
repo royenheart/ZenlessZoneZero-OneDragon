@@ -95,6 +95,9 @@ class ZContext(OneDragonContext):
 
     def _get_win_title(self) -> str:
         """获取当前配置对应的窗口标题"""
+        env_title = os.environ.get('OD_WIN_TITLE', '').strip()
+        if env_title:
+            return env_title
         if self.game_account_config.use_custom_win_title:
             return self.game_account_config.custom_win_title
         from one_dragon.base.config.game_account_config import GameRegionEnum
@@ -110,19 +113,49 @@ class ZContext(OneDragonContext):
         url_match = os.environ.get('OD_BROWSER_URL_MATCH', '').strip() or self.game_account_config.browser_url_match
         return cdp_url, game_url, url_match
 
+    def _resolve_linux_x11_settings(self) -> tuple[str, str]:
+        display = os.environ.get('OD_X11_DISPLAY', '').strip() or self.game_account_config.x11_display
+        launch_cmd = os.environ.get('OD_LINUX_GAME_CMD', '').strip() or self.game_account_config.linux_launch_cmd
+        return display, launch_cmd
+
+    def _resolve_controller_mode(self) -> str:
+        from one_dragon.base.config.game_account_config import GamePlatformEnum
+
+        env_mode = os.environ.get('OD_CONTROLLER_MODE', '').strip().lower()
+        if env_mode in {'linux_x11', 'browser_cdp'}:
+            return env_mode
+        if env_mode == 'pc' and sys.platform == 'win32':
+            return 'pc'
+        plat = self.game_account_config.platform
+        if plat == GamePlatformEnum.LINUX_X11.value.value:
+            return 'linux_x11'
+        if plat == GamePlatformEnum.BROWSER_CDP.value.value:
+            return 'browser_cdp'
+        if sys.platform != 'win32':
+            return 'linux_x11' if os.environ.get('OD_X11_DISPLAY', '').strip() else 'browser_cdp'
+        return 'pc'
+
+    def _use_browser_cdp_controller(self) -> bool:
+        return self._resolve_controller_mode() == 'browser_cdp'
+
     def on_switch_instance(self) -> None:
         """
-        切换实例后更新或重建 controller（含浏览器 CDP 端点、URL 匹配、窗口标题与按键配置）
+        切换实例后更新或重建 controller（含 Linux X11 / 浏览器 CDP 传输配置、窗口标题与按键配置）
         """
         controller = self.controller
         if controller is None:
             return
-        want_browser = self._use_browser_cdp_controller()
-        is_browser = hasattr(controller, 'open_browser_game')
-        if want_browser != is_browser:
+        want_mode = self._resolve_controller_mode()
+        if hasattr(controller, 'open_linux_game'):
+            cur_mode = 'linux_x11'
+        elif hasattr(controller, 'open_browser_game'):
+            cur_mode = 'browser_cdp'
+        else:
+            cur_mode = 'pc'
+        if want_mode != cur_mode:
             self.init_controller()
             return
-        if is_browser:
+        if cur_mode == 'browser_cdp':
             cdp_url, game_url, url_match = self._resolve_browser_cdp_settings()
             cur_cdp = getattr(controller, 'cdp_url', '').rstrip('/')
             cur_game = getattr(controller, 'game_url', '')
@@ -130,22 +163,17 @@ class ZContext(OneDragonContext):
             if (cdp_url, game_url, url_match) != (cur_cdp, cur_game, cur_match):
                 self.init_controller()
                 return
+        elif cur_mode == 'linux_x11':
+            x11_display, launch_cmd = self._resolve_linux_x11_settings()
+            cur_display = getattr(controller, 'x11_display', '')
+            cur_cmd = getattr(controller, 'launch_cmd', '')
+            if (x11_display, launch_cmd) != (cur_display, cur_cmd):
+                self.init_controller()
+                return
         if hasattr(controller, 'set_window_title'):
             controller.set_window_title(self._get_win_title())
         if hasattr(controller, 'sync_game_config'):
             controller.sync_game_config(self.game_config)
-
-    def _use_browser_cdp_controller(self) -> bool:
-        from one_dragon.base.config.game_account_config import GamePlatformEnum
-
-        env_mode = os.environ.get('OD_CONTROLLER_MODE', '').strip().lower()
-        if env_mode == 'browser_cdp':
-            return True
-        if env_mode == 'pc' and sys.platform == 'win32':
-            return False
-        if self.game_account_config.platform == GamePlatformEnum.BROWSER_CDP.value.value:
-            return True
-        return sys.platform != 'win32'
 
     def init_controller(self) -> None:
         from one_dragon.base.config.game_account_config import GamePlatformEnum
@@ -153,7 +181,22 @@ class ZContext(OneDragonContext):
         if self.controller is not None:
             self.controller.cleanup_after_app_shutdown()
 
-        if self._use_browser_cdp_controller():
+        mode = self._resolve_controller_mode()
+        if mode == 'linux_x11':
+            from zzz_od.controller.zzz_linux_x11_controller import ZLinuxX11Controller
+
+            x11_display, launch_cmd = self._resolve_linux_x11_settings()
+            self.controller = ZLinuxX11Controller(
+                game_config=self.game_config,
+                x11_display=x11_display,
+                title_match=self._get_win_title(),
+                launch_cmd=launch_cmd,
+                standard_width=self.project_config.screen_standard_width,
+                standard_height=self.project_config.screen_standard_height,
+            )
+            return
+
+        if mode == 'browser_cdp':
             from zzz_od.controller.zzz_browser_controller import ZBrowserController
 
             cdp_url, game_url, url_match = self._resolve_browser_cdp_settings()

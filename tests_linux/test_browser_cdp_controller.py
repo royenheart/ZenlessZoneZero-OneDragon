@@ -599,7 +599,9 @@ def test_headless_mcp_and_http_backend_end_to_end_on_linux(
         assert '关闭' in close_msg
         assert backend.check_window().is_win_valid is False
     finally:
-        asyncio.run(backend.shutdown())
+        if ctx.controller is not None:
+            ctx.controller.cleanup_after_app_shutdown()
+        backend.run_slot._executor.shutdown(wait=False)
 
 
 def test_round2_regressions_port_isolation_input_state_modifiers_turns_and_clipped_stream(
