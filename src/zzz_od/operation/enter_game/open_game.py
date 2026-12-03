@@ -21,7 +21,13 @@ class OpenGame(Operation):
 
     @operation_node(name='打开游戏', is_start_node=True, screenshot_before_round=False)
     def open_game(self) -> OperationRoundResult:
-        """禁用自动 HDR + 启动游戏 exe。"""
+        """禁用自动 HDR + 启动游戏 exe（或浏览器 CDP 模式打开云游戏页）。"""
+        if hasattr(self.ctx.controller, 'open_browser_game'):
+            log.info('浏览器 CDP 模式：尝试打开或切换至云游戏标签页')
+            if self.ctx.controller.open_browser_game():
+                return self.round_success('已通过浏览器 CDP 打开云游戏标签页', wait=3)
+            return self.round_fail('未能连接 Chrome CDP 打开云游戏标签页，请确认 Chrome 已开启远程调试')
+
         hdr_op = DisableAutoHDR(self.ctx)
         hdr_op.execute()
 

@@ -5,7 +5,10 @@ from enum import Enum
 from functools import cached_property
 from pathlib import Path
 
-from pynput import keyboard
+try:
+    from pynput import keyboard
+except ImportError:
+    keyboard = None
 
 from one_dragon.base.config.basic_model_config import BasicModelConfig
 from one_dragon.base.config.custom_config import UILanguageEnum
@@ -102,7 +105,7 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
         self.ocr_service: OcrService = OcrService(ocr_matcher=self.ocr)
         self.controller: ControllerBase | None = None
 
-        self.keyboard_controller = keyboard.Controller()
+        self.keyboard_controller = keyboard.Controller() if keyboard is not None else None
         self.btn_listener = PcButtonListener(on_button_tap=self._on_key_press, listen_keyboard=True, listen_mouse=True)
         self._btn_listener_started: bool = False
         self._btn_listener_closed: bool = False

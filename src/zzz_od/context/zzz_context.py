@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 from functools import cached_property
 
 from one_dragon.base.operation.one_dragon_context import OneDragonContext
@@ -102,31 +104,79 @@ class ZContext(OneDragonContext):
         else:
             return 'ZenlessZoneZero'
 
+    def _resolve_browser_cdp_settings(self) -> tuple[str, str, str]:
+        cdp_url = (os.environ.get('OD_CDP_URL', '').strip() or self.game_account_config.cdp_url).rstrip('/')
+        game_url = os.environ.get('OD_BROWSER_GAME_URL', '').strip() or self.game_account_config.browser_game_url
+        url_match = os.environ.get('OD_BROWSER_URL_MATCH', '').strip() or self.game_account_config.browser_url_match
+        return cdp_url, game_url, url_match
+
     def on_switch_instance(self) -> None:
         """
-        切换实例后更新 controller 的窗口标题和账号配置
+        切换实例后更新或重建 controller（含浏览器 CDP 端点、URL 匹配、窗口标题与按键配置）
         """
-        from zzz_od.controller.zzz_pc_controller import ZPcController
-
         controller = self.controller
-        if not isinstance(controller, ZPcController):
+        if controller is None:
             return
+        want_browser = self._use_browser_cdp_controller()
+        is_browser = hasattr(controller, 'open_browser_game')
+        if want_browser != is_browser:
+            self.init_controller()
+            return
+        if is_browser:
+            cdp_url, game_url, url_match = self._resolve_browser_cdp_settings()
+            cur_cdp = getattr(controller, 'cdp_url', '').rstrip('/')
+            cur_game = getattr(controller, 'game_url', '')
+            cur_match = getattr(controller, 'url_match', '')
+            if (cdp_url, game_url, url_match) != (cur_cdp, cur_game, cur_match):
+                self.init_controller()
+                return
+        if hasattr(controller, 'set_window_title'):
+            controller.set_window_title(self._get_win_title())
+        if hasattr(controller, 'sync_game_config'):
+            controller.sync_game_config(self.game_config)
 
-        new_win_title = self._get_win_title()
-        controller.set_window_title(new_win_title)
-        controller.sync_game_config(self.game_config)
+    def _use_browser_cdp_controller(self) -> bool:
+        from one_dragon.base.config.game_account_config import GamePlatformEnum
+
+        env_mode = os.environ.get('OD_CONTROLLER_MODE', '').strip().lower()
+        if env_mode == 'browser_cdp':
+            return True
+        if env_mode == 'pc' and sys.platform == 'win32':
+            return False
+        if self.game_account_config.platform == GamePlatformEnum.BROWSER_CDP.value.value:
+            return True
+        return sys.platform != 'win32'
 
     def init_controller(self) -> None:
         from one_dragon.base.config.game_account_config import GamePlatformEnum
-        if self.game_account_config.platform == GamePlatformEnum.PC.value.value:
-            if self.controller is not None:
-                self.controller.cleanup_after_app_shutdown()
+
+        if self.controller is not None:
+            self.controller.cleanup_after_app_shutdown()
+
+        if self._use_browser_cdp_controller():
+            from zzz_od.controller.zzz_browser_controller import ZBrowserController
+
+            cdp_url, game_url, url_match = self._resolve_browser_cdp_settings()
+            self.controller = ZBrowserController(
+                game_config=self.game_config,
+                cdp_url=cdp_url,
+                game_url=game_url,
+                url_match=url_match,
+                title_match=self._get_win_title(),
+                standard_width=self.project_config.screen_standard_width,
+                standard_height=self.project_config.screen_standard_height,
+            )
+            return
+
+        forced_pc = os.environ.get('OD_CONTROLLER_MODE', '').strip().lower() == 'pc' and sys.platform == 'win32'
+        if forced_pc or self.game_account_config.platform == GamePlatformEnum.PC.value.value:
             from zzz_od.controller.zzz_pc_controller import ZPcController
-            self.controller: ZPcController = ZPcController(
+
+            self.controller = ZPcController(
                 game_config=self.game_config,
                 screenshot_method=self.env_config.screenshot_method,
                 standard_width=self.project_config.screen_standard_width,
-                standard_height=self.project_config.screen_standard_height
+                standard_height=self.project_config.screen_standard_height,
             )
             # 初始化窗口标题
             self.controller.set_window_title(self._get_win_title())

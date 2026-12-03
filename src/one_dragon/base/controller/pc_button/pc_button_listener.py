@@ -1,7 +1,16 @@
+import sys
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
-from pynput import keyboard, mouse
+if sys.platform == 'win32':
+    try:
+        from pynput import keyboard, mouse
+    except ImportError:
+        keyboard = None
+        mouse = None
+else:
+    keyboard = None
+    mouse = None
 
 from one_dragon.utils import thread_utils
 
@@ -14,8 +23,8 @@ class PcButtonListener:
                  listen_mouse: bool = False,
                  listen_gamepad: bool = False,
                  ):
-        self.keyboard_listener = keyboard.Listener(on_press=self._on_keyboard_press)
-        self.mouse_listener = mouse.Listener(on_click=self._on_mouse_click)
+        self.keyboard_listener = keyboard.Listener(on_press=self._on_keyboard_press) if keyboard is not None else None
+        self.mouse_listener = mouse.Listener(on_click=self._on_mouse_click) if mouse is not None else None
         self.gamepad_listener = None
 
         self.on_button_tap: Callable[[str], None] = on_button_tap
@@ -62,7 +71,7 @@ class PcButtonListener:
         # 其他按键返回通用格式
         return f'vk_{vk}'
 
-    def _on_mouse_click(self, x, y, button: mouse.Button, pressed):
+    def _on_mouse_click(self, x, y, button, pressed):
         if pressed == 1:
             self._call_button_tap_callback('mouse_' + button.name)
 
@@ -72,12 +81,14 @@ class PcButtonListener:
             future.add_done_callback(thread_utils.handle_future_result)
 
     def start(self):
-        if self.listen_keyboard:
+        if self.listen_keyboard and self.keyboard_listener is not None:
             self.keyboard_listener.start()
-        if self.listen_mouse:
+        if self.listen_mouse and self.mouse_listener is not None:
             self.mouse_listener.start()
 
     def stop(self):
-        self.keyboard_listener.stop()
-        self.mouse_listener.stop()
+        if self.keyboard_listener is not None:
+            self.keyboard_listener.stop()
+        if self.mouse_listener is not None:
+            self.mouse_listener.stop()
         self._executor.shutdown(wait=False, cancel_futures=True)

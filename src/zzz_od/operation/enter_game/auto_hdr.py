@@ -1,4 +1,9 @@
-import winreg
+import sys
+
+if sys.platform == 'win32':
+    import winreg
+else:
+    winreg = None
 
 from one_dragon.base.operation.operation import Operation
 from one_dragon.base.operation.operation_node import operation_node
@@ -20,6 +25,8 @@ class DisableAutoHDR(Operation):
         禁用自动HDR，并保存原始设置
         :return: OperationRoundResult
         """
+        if winreg is None:
+            return self.round_success('非 Windows 环境跳过禁用 HDR')
         if self.ctx.game_account_config.game_path == '':
             return self.round_fail('未配置游戏路径')
 
@@ -59,6 +66,8 @@ class EnableAutoHDR(Operation):
         启用自动HDR，恢复原始设置
         :return: OperationRoundResult
         """
+        if winreg is None:
+            return self.round_success('非 Windows 环境跳过恢复 HDR')
         if self.ctx.game_account_config.game_path == '':
             return self.round_fail('未配置游戏路径')
 

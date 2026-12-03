@@ -2,7 +2,9 @@
 遥测管理器
 仅上报日活（app_launched）和应用关闭（app_shutdown），附带版本信息。
 """
+import os
 import platform
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -36,7 +38,10 @@ class TelemetryManager:
     # ---- 公开接口 ----
 
     def initialize(self) -> bool:
-        """初始化遥测，发送 app_launched"""
+        """初始化遥测，后台非阻塞发送 app_launched（支持 OD_DISABLE_TELEMETRY=1 关闭）"""
+        if os.environ.get("OD_DISABLE_TELEMETRY", "").strip().lower() in {"1", "true", "yes"}:
+            log.debug("Telemetry disabled via OD_DISABLE_TELEMETRY")
+            return False
         try:
             self._user_id = self._generate_user_id()
             self._app_version = self._get_app_version()
@@ -45,7 +50,7 @@ class TelemetryManager:
             self._aliyun_client = AliyunWebTrackingClient(ALIYUN_WEB_TRACKING_ENDPOINT)
             self._initialized = True
 
-            self._send_event("app_launched", {
+            self._send_event_async("app_launched", {
                 "launch_time_seconds": time.time() - self._session_start,
                 "platform": platform.system(),
                 "machine_id": f"{platform.node()}-{platform.machine()}",
@@ -58,14 +63,16 @@ class TelemetryManager:
             return False
 
     def shutdown(self) -> None:
-        """关闭遥测，发送 app_shutdown"""
+        """关闭遥测，有限时后台发送 app_shutdown，避免网络/DNS 超时阻塞退出"""
         if not self._initialized:
             return
         try:
-            self._send_event("app_shutdown", {
+            t = self._send_event_async("app_shutdown", {
                 "session_duration_seconds": time.time() - self._session_start,
                 "clean_shutdown": True,
             })
+            if t is not None:
+                t.join(timeout=0.5)
             log.debug("Telemetry shutdown")
         except Exception as e:
             log.debug(f"Telemetry shutdown failed: {e}")
@@ -76,6 +83,18 @@ class TelemetryManager:
         return self._initialized
 
     # ---- 内部方法 ----
+
+    def _send_event_async(self, event_name: str, extra: dict[str, Any]) -> threading.Thread | None:
+        if not self._aliyun_client:
+            return None
+        thread = threading.Thread(
+            target=self._send_event,
+            args=(event_name, extra),
+            name=f"od-telemetry-{event_name}",
+            daemon=True,
+        )
+        thread.start()
+        return thread
 
     def _send_event(self, event_name: str, extra: dict[str, Any]) -> None:
         if not self._aliyun_client:

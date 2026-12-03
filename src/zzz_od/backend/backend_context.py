@@ -13,6 +13,7 @@ game 切片方法（``check_window``/``capture``/``analyze``）从
 """
 
 import asyncio
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -793,7 +794,10 @@ class ZzzBackendContext:
             raise BackendNotReadyError('游戏窗口未就绪')
         use_cb = self._resolve_use_clipboard(use_clipboard)
         controller.active_window()
-        if use_cb:
+        if sys.platform != 'win32' or hasattr(controller, 'open_browser_game'):
+            controller.input_str(text)
+            method = 'cdp_insert_text'
+        elif use_cb:
             PcClipboard.copy_and_paste(text)
             method = 'clipboard'
         else:

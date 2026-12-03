@@ -7,6 +7,7 @@ from one_dragon.base.config.yaml_config import YamlConfig
 class GamePlatformEnum(Enum):
 
     PC = ConfigItem('PC')
+    BROWSER_CDP = ConfigItem('Browser CDP', 'browser_cdp')
 
 
 class GameLanguageEnum(Enum):
@@ -62,6 +63,30 @@ class GameAccountConfig(YamlConfig):
     @platform.setter
     def platform(self, new_value: str) -> None:
         self.update('platform', new_value)
+
+    @property
+    def cdp_url(self) -> str:
+        return self.get('cdp_url', 'http://127.0.0.1:9222')
+
+    @cdp_url.setter
+    def cdp_url(self, new_value: str) -> None:
+        self.update('cdp_url', new_value)
+
+    @property
+    def browser_game_url(self) -> str:
+        return self.get('browser_game_url', 'https://zzz.mihoyo.com/cloud-feat/')
+
+    @browser_game_url.setter
+    def browser_game_url(self, new_value: str) -> None:
+        self.update('browser_game_url', new_value)
+
+    @property
+    def browser_url_match(self) -> str:
+        return self.get('browser_url_match', 'zzz.mihoyo.com/cloud')
+
+    @browser_url_match.setter
+    def browser_url_match(self, new_value: str) -> None:
+        self.update('browser_url_match', new_value)
 
     @property
     def game_region(self) -> str:

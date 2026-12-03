@@ -1,11 +1,24 @@
+import sys
 import time
 
-import pywintypes
-import win32clipboard
-import win32con
-from pynput.keyboard import Controller, Key
+if sys.platform == 'win32':
+    import pywintypes
+    import win32clipboard
+    import win32con
+    from pynput.keyboard import Controller, Key
+else:
+    pywintypes = None
+    win32clipboard = None
+    win32con = None
+    Controller = None
+    Key = None
 
 from one_dragon.utils.log_utils import log, mask_text
+
+
+def _require_win32_clipboard() -> None:
+    if win32clipboard is None:
+        raise RuntimeError('PcClipboard 仅支持 Windows；非 Windows 浏览器模式请使用 controller.input_str()')
 
 
 class PcClipboard:
@@ -18,6 +31,7 @@ class PcClipboard:
         :param text: 要复制到剪贴板的文本
         :return: 无
         """
+        _require_win32_clipboard()
         PcClipboard.copy_string(text)
         PcClipboard.paste_text()
         PcClipboard.empty_clipboard()

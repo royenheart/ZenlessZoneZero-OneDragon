@@ -1,3 +1,4 @@
+import sys
 import time
 
 import cv2
@@ -179,6 +180,15 @@ class EnterGame(ZOperation):
 
         return None
 
+    def _input_login_text(self, text: str) -> None:
+        """兼容 Windows 剪贴板/键入与跨平台浏览器 CDP 文本注入。"""
+        if sys.platform != 'win32' or hasattr(self.ctx.controller, 'open_browser_game'):
+            self.ctx.controller.input_str(text)
+        elif self.use_clipboard:
+            PcClipboard.copy_and_paste(text)
+        else:
+            self.ctx.controller.keyboard_controller.keyboard.type(text)
+
     @node_from(from_name='画面识别', status='国服-账号密码')
     @operation_node(name='国服-输入账号密码')
     def input_account_password(self) -> OperationRoundResult:
@@ -189,18 +199,12 @@ class EnterGame(ZOperation):
 
         self.round_by_click_area('打开游戏', '国服-账号输入区域')
         time.sleep(0.5)
-        if self.use_clipboard:
-            PcClipboard.copy_and_paste(self.ctx.game_account_config.account)
-        else:
-            self.ctx.controller.keyboard_controller.keyboard.type(self.ctx.game_account_config.account)
+        self._input_login_text(self.ctx.game_account_config.account)
         time.sleep(1.5)
 
         self.round_by_click_area('打开游戏', '国服-密码输入区域')
         time.sleep(0.5)
-        if self.use_clipboard:
-            PcClipboard.copy_and_paste(self.ctx.game_account_config.password)
-        else:
-            self.ctx.controller.keyboard_controller.keyboard.type(self.ctx.game_account_config.password)
+        self._input_login_text(self.ctx.game_account_config.password)
         time.sleep(1.5)
 
         self.round_by_click_area('打开游戏', '国服-同意按钮')
@@ -226,18 +230,12 @@ class EnterGame(ZOperation):
 
         self.round_by_click_area('打开游戏', '国服-账号输入区域-新')
         time.sleep(0.5)
-        if self.use_clipboard:
-            PcClipboard.copy_and_paste(self.ctx.game_account_config.account)
-        else:
-            self.ctx.controller.keyboard_controller.keyboard.type(self.ctx.game_account_config.account)
+        self._input_login_text(self.ctx.game_account_config.account)
         time.sleep(1.5)
 
         self.round_by_click_area('打开游戏', '国服-密码输入区域-新')
         time.sleep(0.5)
-        if self.use_clipboard:
-            PcClipboard.copy_and_paste(self.ctx.game_account_config.password)
-        else:
-            self.ctx.controller.keyboard_controller.keyboard.type(self.ctx.game_account_config.password)
+        self._input_login_text(self.ctx.game_account_config.password)
         time.sleep(1.5)
 
         self.round_by_click_area('打开游戏', '国服-同意按钮-新')
@@ -298,18 +296,12 @@ class EnterGame(ZOperation):
 
         self.round_by_click_area('打开游戏', '国际服-账号输入区域')
         time.sleep(0.5)
-        if self.use_clipboard:
-            PcClipboard.copy_and_paste(self.ctx.game_account_config.account)
-        else:
-            self.ctx.controller.keyboard_controller.keyboard.type(self.ctx.game_account_config.account)
+        self._input_login_text(self.ctx.game_account_config.account)
         time.sleep(1.5)
 
         self.round_by_click_area('打开游戏', '国际服-密码输入区域')
         time.sleep(0.5)
-        if self.use_clipboard:
-            PcClipboard.copy_and_paste(self.ctx.game_account_config.password)
-        else:
-            self.ctx.controller.keyboard_controller.keyboard.type(self.ctx.game_account_config.password)
+        self._input_login_text(self.ctx.game_account_config.password)
         time.sleep(1.5)
 
         screen = self.screenshot()

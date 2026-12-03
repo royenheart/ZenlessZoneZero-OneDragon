@@ -7,6 +7,8 @@
 
 import argparse
 import asyncio
+import os
+import sys
 from typing import TYPE_CHECKING
 
 import uvicorn
@@ -72,13 +74,37 @@ async def _serve(host: str, port: int) -> None:
 def main() -> None:
     """命令行入口：解析参数并启动后端服务。
 
-    通过 argparse 解析 ``--host`` / ``--port``（默认 ``127.0.0.1`` / ``23001``），
-    随后 ``asyncio.run`` 驱动 ``_serve`` 完成整个生命周期。
+    通过 argparse 解析 ``--host`` / ``--port``（默认 ``127.0.0.1`` / ``23001``）以及
+    跨平台浏览器 CDP 参数，随后 ``asyncio.run`` 驱动 ``_serve`` 完成整个生命周期。
     """
     parser = argparse.ArgumentParser(description="启动 ZZZ 后端服务（MCP + HTTP）")
     parser.add_argument("--host", default=DEFAULT_HOST, help="监听地址")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="监听端口")
+    parser.add_argument(
+        "--controller",
+        choices=("auto", "browser_cdp", "pc"),
+        default="auto",
+        help="控制器模式：auto(Linux默认browser_cdp, Windows默认pc)、browser_cdp 或 pc",
+    )
+    parser.add_argument("--cdp-url", default=None, help="Chrome 远程调试 HTTP 地址（默认 http://127.0.0.1:9222）")
+    parser.add_argument("--browser-url", default=None, help="浏览器云游戏入口 URL")
+    parser.add_argument("--url-match", default=None, help="匹配云游戏标签页的 URL 子串")
+    parser.add_argument("--no-telemetry", action="store_true", help="禁用遥测上报（设置 OD_DISABLE_TELEMETRY=1）")
     args = parser.parse_args()
+
+    if args.controller == "browser_cdp" or (args.controller == "auto" and sys.platform != "win32"):
+        os.environ["OD_CONTROLLER_MODE"] = "browser_cdp"
+    elif args.controller == "pc":
+        os.environ["OD_CONTROLLER_MODE"] = "pc"
+    if args.cdp_url:
+        os.environ["OD_CDP_URL"] = args.cdp_url
+    if args.browser_url:
+        os.environ["OD_BROWSER_GAME_URL"] = args.browser_url
+    if args.url_match:
+        os.environ["OD_BROWSER_URL_MATCH"] = args.url_match
+    if args.no_telemetry:
+        os.environ["OD_DISABLE_TELEMETRY"] = "1"
+
     asyncio.run(_serve(args.host, args.port))
 
 

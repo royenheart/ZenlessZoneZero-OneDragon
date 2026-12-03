@@ -1,12 +1,11 @@
 import io
 import os
+import sys
 import time
 from functools import lru_cache
 from typing import Optional
 
 import cv2
-import win32clipboard
-import win32con
 from cv2.typing import MatLike
 from PIL import Image
 
@@ -34,6 +33,12 @@ def get_debug_image(filename, suffix: str = '.png') -> MatLike:
 
 def copy_image_to_clipboard(image) -> bool:
     """将图片复制到剪贴板"""
+    if sys.platform != 'win32':
+        log.debug('非 Windows 环境跳过 copy_image_to_clipboard')
+        return False
+    import win32clipboard
+    import win32con
+
     try:
         pil_image = Image.fromarray(image)
         with io.BytesIO() as output:
