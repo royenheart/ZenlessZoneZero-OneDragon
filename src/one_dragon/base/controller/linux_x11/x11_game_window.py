@@ -102,12 +102,12 @@ class LinuxX11GameWindow:
             self.init_win(force=False)
             return self._window is not None
         if (now - self._last_verified_at) >= self.liveness_interval_sec:
-            fresh = self.x11.get_window_info(self._window.window_id)
-            if fresh is not None:
-                self._apply_window(fresh)
+            top = self.x11.find_window(self._title_match)
+            if top is not None:
+                self._apply_window(top)
             else:
                 self._window = None
-                self.init_win(force=False)
+                self._last_failed_probe_at = now
         return self._window is not None
 
     @property

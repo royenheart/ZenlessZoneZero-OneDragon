@@ -691,7 +691,8 @@ class X11WindowClient:
                 if needle and needle not in info.title.lower() and needle not in info.wm_class.lower():
                     continue
                 area = info.width * info.height
-                if area > best_area:
+                # XQueryTree 按由底到顶叠放顺序返回；同面积取最顶层可见窗口（兼容云游戏多同标题窗口）
+                if area >= best_area:
                     best_area = area
                     best = info
             return best
