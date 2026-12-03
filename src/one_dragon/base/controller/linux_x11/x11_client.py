@@ -835,14 +835,23 @@ class X11WindowClient:
             x11.XFlush(dpy)
             self._pressed_mouse_buttons.discard(btn_num)
 
-    def mouse_click(self, x: int, y: int, button: str = 'left', press_time: float = 0.05) -> None:
+    def mouse_click(
+        self,
+        x: int,
+        y: int,
+        button: str = 'left',
+        press_time: float = 0.08,
+        move_wait: float = 0.08,
+    ) -> None:
         self.mouse_move(x, y)
-        self.mouse_down(x, y, button=button)
+        if move_wait > 0:
+            time.sleep(float(move_wait))
+        self.mouse_down(None, None, button=button)
         try:
             if press_time > 0:
                 time.sleep(float(press_time))
         finally:
-            self.mouse_up(x, y, button=button)
+            self.mouse_up(None, None, button=button)
 
     def mouse_scroll(self, x: int, y: int, down: int) -> None:
         if down == 0:
@@ -868,7 +877,8 @@ class X11WindowClient:
     ) -> None:
         steps = max(2, int(steps))
         self.mouse_move(x1, y1)
-        self.mouse_down(x1, y1, button='left')
+        time.sleep(0.08)
+        self.mouse_down(None, None, button='left')
         try:
             if press_wait > 0:
                 time.sleep(float(press_wait))

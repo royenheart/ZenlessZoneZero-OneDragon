@@ -88,9 +88,9 @@ class MapTransport(ZOperation):
 
         if self._area_search_drag_x is None:
             if last_current_area_idx > target_area_idx:
-                self._area_search_drag_x = 500
+                self._area_search_drag_x = 750
             else:
-                self._area_search_drag_x = -500
+                self._area_search_drag_x = -750
 
         # 连续三轮识别到相同的主区域集合，视为当前方向没有再翻出新区域。
         if current_area_idx_set == self._last_area_idx_set:

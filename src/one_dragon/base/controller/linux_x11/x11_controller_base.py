@@ -226,12 +226,14 @@ class LinuxX11ControllerBase(ControllerBase):
         try:
             if pc_alt:
                 self.x11.key_down('alt')
+                time.sleep(0.25)
+                self.x11.mouse_move(scr_pos.x, scr_pos.y)
                 time.sleep(0.05)
             try:
-                self.x11.mouse_click(scr_pos.x, scr_pos.y, button='left', press_time=max(0.0, float(press_time)))
+                self.x11.mouse_click(scr_pos.x, scr_pos.y, button='left', press_time=max(0.05, float(press_time)))
             finally:
                 if pc_alt:
-                    time.sleep(0.05)
+                    time.sleep(0.08)
                     self.x11.key_up('alt')
             return True
         except Exception as exc:
@@ -269,7 +271,7 @@ class LinuxX11ControllerBase(ControllerBase):
             release_wait = float(timing.release_wait)
             move_dur = max(float(timing.move_duration), self.DRAG_MIN_DURATION)
         else:
-            press_wait = 0.0
+            press_wait = 0.08
             release_wait = self.SLEEP_BEFORE_DRAG_END
             move_dur = max(float(duration) - release_wait, self.DRAG_MIN_DURATION)
         steps = max(int(move_dur / 0.02), 5)
