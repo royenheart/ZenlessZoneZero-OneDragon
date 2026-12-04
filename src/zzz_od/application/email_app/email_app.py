@@ -45,14 +45,14 @@ class EmailApp(ZApplication):
         screen_name = self.check_and_update_current_screen(self.last_screenshot)
         if screen_name in ('菜单', '邮件'):
             return self.round_success(status=screen_name)
-        # Linux X11 / 云游戏键盘模式下优先尝试 Esc 呼出菜单，避免 Wine 下 Alt+点击偶发触发系统菜单栏失焦
+        # Linux X11 / 云游戏键盘模式下优先尝试单次 Esc 呼出菜单，等待 2.5s 避免云端延迟下连按将菜单重新关闭
         is_x11 = hasattr(self.ctx.controller, 'x11')
         is_gamepad = bool(getattr(self.ctx.controller, 'is_gamepad', False))
-        if is_x11 and not is_gamepad and screen_name == '大世界-普通' and self._esc_menu_attempts < 2:
+        if is_x11 and not is_gamepad and screen_name == '大世界-普通' and self._esc_menu_attempts < 1:
             self._esc_menu_attempts += 1
             self.ctx.controller.active_window()
             self.ctx.controller.btn_controller.tap('escape')
-            return self.round_retry(status='Esc呼出菜单', wait=1.2)
+            return self.round_retry(status='Esc呼出菜单', wait=2.5)
         return self.round_by_goto_screen(screen_name='菜单')
 
     @node_from(from_name='打开菜单')
