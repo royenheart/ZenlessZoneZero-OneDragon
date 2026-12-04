@@ -78,6 +78,13 @@ def main() -> None:
     跨平台浏览器 CDP 参数，随后 ``asyncio.run`` 驱动 ``_serve`` 完成整个生命周期。
     """
     parser = argparse.ArgumentParser(description="启动 ZZZ 后端服务（MCP + HTTP）")
+    # Linux 无头环境下限制 OpenCV 单线程，避免 16 线程 pthread 池在高频小图模板/颜色过滤时制造巨量内核 sys 开销
+    if sys.platform.startswith("linux"):
+        try:
+            import cv2
+            cv2.setNumThreads(1)
+        except Exception:
+            pass
     parser.add_argument("--host", default=DEFAULT_HOST, help="监听地址")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="监听端口")
     parser.add_argument(

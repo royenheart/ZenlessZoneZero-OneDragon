@@ -466,18 +466,26 @@ def is_target_screen(
         if screen_info is None:
             return False
 
-    existed_id_mark: bool = False
-    fit_id_mark: bool = True
+    # 同一候选画面内先检查模板标记、再检查 OCR 文本标记（保持 AND 语义与候选顺序不变，减少无效 OCR）
+    template_marks = []
+    other_marks = []
     for screen_area in screen_info.area_list:
         if not screen_area.id_mark or not screen_area.can_match:
             continue
-        existed_id_mark = True
+        if screen_area.is_template_area:
+            template_marks.append(screen_area)
+        else:
+            other_marks.append(screen_area)
 
+    ordered_marks = template_marks + other_marks
+    if not ordered_marks:
+        return False
+
+    for screen_area in ordered_marks:
         if find_area_in_screen(ctx, screen, screen_area, crop_first) != FindAreaResultEnum.TRUE:
-            fit_id_mark = False
-            break
+            return False
 
-    return existed_id_mark and fit_id_mark
+    return True
 
 
 def find_by_ocr(

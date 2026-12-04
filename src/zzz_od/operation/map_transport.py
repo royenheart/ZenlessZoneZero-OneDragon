@@ -20,6 +20,9 @@ class MapTransport(ZOperation):
     MISSING_AREA_MAX_TIMES: ClassVar[int] = 8
     """连续未识别到任何地图区域的最大等待次数，避免被弹窗遮挡时无限空转。"""
 
+    AREA_SEARCH_MAX_DRAGS: ClassVar[int] = 16
+    """单次区域查找允许的最大翻页拖动次数，防止 OCR 集合交替变化时无限等待。"""
+
     TP_CONFIRM_MAX_RETRIES: ClassVar[int] = 2
     """未出现传送确认弹窗时，允许回退重选传送点的最大次数。"""
 
@@ -39,6 +42,8 @@ class MapTransport(ZOperation):
         self._same_area_times: int = 0
         # 连续未识别到任何主区域的次数，用于防止被弹窗遮挡时无限等待。
         self._missing_area_times: int = 0
+        # 当前单次区域查找已执行的翻页拖动次数。
+        self._area_search_drags: int = 0
         # 当前方向连续三轮没有变化后只反向一次，反向后仍无变化才结束查找。
         self._area_search_reversed: bool = False
         # 已经开始的区域选择次数，用于限制传送点失败后回到区域选择的次数。
@@ -63,6 +68,7 @@ class MapTransport(ZOperation):
             self._last_area_idx_set = None
             self._same_area_times = 0
             self._missing_area_times = 0
+            self._area_search_drags = 0
             self._area_search_reversed = False
 
         area_name_list: list[str] = []
@@ -126,6 +132,10 @@ class MapTransport(ZOperation):
             self._area_search_drag_x = -self._area_search_drag_x
             self._same_area_times = 0
             search_reversed = True
+
+        if self._area_search_drags >= MapTransport.AREA_SEARCH_MAX_DRAGS:
+            return self.round_fail('未找到目标地图区域')
+        self._area_search_drags += 1
 
         start_point = Point(self.ctx.controller.standard_width // 2, self.ctx.controller.standard_height // 2)
         end_point = start_point + Point(self._area_search_drag_x, 0)

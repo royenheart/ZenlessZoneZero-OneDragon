@@ -1,3 +1,4 @@
+import threading
 import time
 from copy import deepcopy
 from dataclasses import dataclass
@@ -20,11 +21,13 @@ class OcrCacheEntry:
     """OCR缓存条目"""
     image_id: int  # 图片在内存中的ID
     image: MatLike  # 将图片也缓存起来 防止旧图片没引用被回收 导致出现新图片ID与旧图片重复
-    ocr_result_list: list[OcrMatchResult]  # OCR识别结果
+    ocr_result_list: list[OcrMatchResult]  # 未按调用方 threshold 裁剪的原始OCR识别结果
     create_time: float  # 创建时间
     color_range: list[list[int]] | None  # 颜色范围
     rect: Rect | None = None  # 识别区域
     crop_first: bool = True  # 先裁剪再识别 用于从连续文本中只提取特定区域的文本
+    model_generation: int = 0  # OCR 模型代数（切换 CPU/GPU 或清理后自动失效）
+    matcher_id: int = 0  # 产生该条目的 ocr_matcher 实例标识
 
 
 class OcrService:
@@ -41,7 +44,7 @@ class OcrService:
     def __init__(
         self,
         ocr_matcher: OcrMatcher,
-        max_cache_size: int = 5,
+        max_cache_size: int = 32,
     ):
         """
         初始化OCR服务
@@ -51,9 +54,11 @@ class OcrService:
             max_cache_size: 最大缓存条目数
         """
         self.ocr_matcher = ocr_matcher
+        self._last_matcher = ocr_matcher
         self.max_cache_size = max_cache_size
 
         # 缓存存储：key=图片ID，value为缓存条目
+        self._cache_lock = threading.RLock()
         self._cache: dict[int, list[OcrCacheEntry]] = {}
         self._cache_list: list[OcrCacheEntry] = []
 
@@ -130,6 +135,8 @@ class OcrService:
         color_range: list[list[int]] | None = None,
         rect: Rect | None = None,
         crop_first: bool = True,
+        model_generation: int = 0,
+        matcher_id: int = 0,
     ) -> OcrCacheEntry | None:
         """
         从缓存中获取OCR结果
@@ -138,6 +145,8 @@ class OcrService:
             color_range: 颜色范围过滤 [[lower], [upper]]
             rect: 指定区域。识别结果后，筛选在指定区域中出现的结果，即文本所在的矩形有70%以上在指定区域内
             crop_first: 先裁剪再识别 用于从连续文本中只提取特定区域的文本
+            model_generation: OCR 模型代数
+            matcher_id: 当前 ocr_matcher 实例标识
 
         Returns:
             缓存条目
@@ -148,6 +157,10 @@ class OcrService:
             return None
 
         for cache_entry in cache_list:
+            if cache_entry.matcher_id != matcher_id:
+                continue
+            if cache_entry.model_generation != model_generation:
+                continue
             # Python 的列表 == 操作符会自动处理嵌套结构和值的比较 包括None
             if cache_entry.color_range != color_range:
                 continue
@@ -182,61 +195,86 @@ class OcrService:
         Returns:
             ocr_result_list: OCR识别结果列表
         """
-        # 生成缓存键
         image_id = id(image)
+        with self._cache_lock:
+            matcher = self.ocr_matcher
+            if self._last_matcher is not matcher:
+                self.clear_cache()
+                self._last_matcher = matcher
+            matcher_id = id(matcher)
+            model_gen = int(getattr(matcher, 'model_generation', 0))
+            cache_entity = self._get_ocr_result_list_from_cache(
+                image=image,
+                color_range=color_range,
+                rect=rect,
+                crop_first=crop_first,
+                model_generation=model_gen,
+                matcher_id=matcher_id,
+            )
 
-        cache_entity = self._get_ocr_result_list_from_cache(
-            image=image,
-            color_range=color_range,
-            rect=rect,
-            crop_first=crop_first,
-        )
-
-        # 检查缓存
+        # 检查缓存（缓存存 threshold=0 的全量原始结果，返回时再按调用方 threshold 过滤）
         if cache_entity is not None:
-            ocr_result_list = cache_entity.ocr_result_list
+            raw_ocr_result_list = cache_entity.ocr_result_list
         else:
             # 过滤和缓存共用同一份范围快照，避免调用方原地修改缓存中的配置。
             color_range = deepcopy(color_range)
-            # 应用颜色过滤
-            processed_image = self._apply_color_filter(image, color_range)
 
-            # 执行OCR
+            def _invoke_ocr(target_img: MatLike) -> tuple[list[OcrMatchResult], int | None]:
+                if hasattr(matcher, 'ocr_with_generation'):
+                    return matcher.ocr_with_generation(target_img, 0, merge_line_distance)
+                res = matcher.ocr(target_img, 0, merge_line_distance)
+                gen = int(getattr(matcher, 'model_generation', model_gen))
+                return res, gen
+
+            # 执行OCR：先裁剪再做颜色过滤，避免对整张 1080p 大图执行无谓的 cv2.inRange
             if crop_first and rect is not None:
-                crop_image, crop_rect = cv2_utils.crop_image(processed_image, rect)
-                bus = getattr(self.ocr_matcher, 'debug_trace_bus', None)
+                crop_image, crop_rect = cv2_utils.crop_image(image, rect)
+                processed_crop = self._apply_color_filter(crop_image, color_range)
+                bus = getattr(matcher, 'debug_trace_bus', None)
                 if bus is not None:
                     parent_x, parent_y = bus.crop_offset
                     bus.set_crop_offset(parent_x + crop_rect.x1, parent_y + crop_rect.y1)
                 try:
-                    ocr_result_list = self.ocr_matcher.ocr(
-                        crop_image,
-                        threshold,
-                        merge_line_distance,
-                    )
+                    raw_ocr_result_list, used_gen = _invoke_ocr(processed_crop)
                 finally:
                     if bus is not None:
                         bus.reset_crop_offset()
-                for ocr_result in ocr_result_list:
+                for ocr_result in raw_ocr_result_list:
                     ocr_result.add_offset(crop_rect.left_top)
             else:
-                ocr_result_list = self.ocr_matcher.ocr(processed_image, threshold, merge_line_distance)
+                processed_image = self._apply_color_filter(image, color_range)
+                raw_ocr_result_list, used_gen = _invoke_ocr(processed_image)
 
-            # 存储到缓存
-            cache_entry = OcrCacheEntry(
-                ocr_result_list=ocr_result_list,
-                create_time=time.time(),
-                color_range=color_range,
-                image_id=image_id,
-                image=image,
-                rect=rect,
-                crop_first=crop_first,
-            )
-            if image_id not in self._cache:
-                self._cache[image_id] = []
-            self._cache[image_id].append(cache_entry)
-            self._cache_list.append(cache_entry)
-            self._clean_expired_cache()
+            # 仅当推理确实基于已加载模型执行、matcher 未替换且模型代数未发生变化时才写入缓存
+            with self._cache_lock:
+                cur_gen = int(getattr(matcher, 'model_generation', used_gen if used_gen is not None else -1))
+                if (
+                    used_gen is not None
+                    and self.ocr_matcher is matcher
+                    and self._last_matcher is matcher
+                    and cur_gen == used_gen
+                ):
+                    cache_entry = OcrCacheEntry(
+                        ocr_result_list=raw_ocr_result_list,
+                        create_time=time.time(),
+                        color_range=color_range,
+                        image_id=image_id,
+                        image=image,
+                        rect=rect,
+                        crop_first=crop_first,
+                        model_generation=used_gen,
+                        matcher_id=matcher_id,
+                    )
+                    if image_id not in self._cache:
+                        self._cache[image_id] = []
+                    self._cache[image_id].append(cache_entry)
+                    self._cache_list.append(cache_entry)
+                    self._clean_expired_cache()
+
+        if threshold > 0:
+            ocr_result_list = [r for r in raw_ocr_result_list if r.confidence >= threshold]
+        else:
+            ocr_result_list = list(raw_ocr_result_list)
 
         if rect is not None:
             # 过滤出指定区域内的结果
@@ -337,6 +375,8 @@ class OcrService:
         return target_idx is not None and target_idx >= 0
 
     def clear_cache(self) -> None:
-        """清空所有缓存"""
-        self._cache.clear()
+        """清空所有缓存并释放图片引用"""
+        with self._cache_lock:
+            self._cache.clear()
+            self._cache_list.clear()
         log.debug("OCR缓存已清空")

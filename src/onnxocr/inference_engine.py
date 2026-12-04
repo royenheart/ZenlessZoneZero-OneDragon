@@ -136,17 +136,46 @@ def _is_windows() -> bool:
     return platform.system() == "Windows"
 
 
-def _default_session_options() -> SessionOptions:
-    """Build a SessionOptions with graph optimization and memory pattern enabled.
+def _providers_use_gpu(session_providers: Sequence[Provider]) -> bool:
+    for p in session_providers:
+        name = p[0] if isinstance(p, tuple) else p
+        if name != EP.CPU.value:
+            return True
+    return False
 
-    These settings provide 10-30% CPU inference speedup with no accuracy impact.
+
+def _default_session_options(effective_use_gpu: bool = False) -> SessionOptions:
+    """Build a SessionOptions tuned for low-latency OCR without thread-pool kernel thrashing.
+
+    On Linux high-core-count CPUs (e.g. 16 threads), leaving intra_op_num_threads=0 with
+    allow_spinning=0 causes tens of thousands of futex context switches per frame on small
+    OCR crops. Capping CPU intra-op threads to min(4, cpu_count) with bounded 1000us
+    spinning eliminates kernel contention while keeping idle CPU near 0%.
     """
     opts = SessionOptions()
     opts.graph_optimization_level = GraphOptimizationLevel.ORT_ENABLE_ALL
     opts.enable_mem_pattern = True
-    # 关闭线程池自旋：ORT 默认线程空闲时忙等不睡，会持续占用 CPU 并拖慢推理
-    opts.add_session_config_entry('session.intra_op.allow_spinning', '0')
-    opts.add_session_config_entry('session.inter_op.allow_spinning', '0')
+    opts.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+
+    if platform.system() == "Linux":
+        cpu_cnt = max(1, os.cpu_count() or 4)
+        env_threads = os.environ.get("OD_OCR_CPU_THREADS", "").strip()
+        if env_threads.isdigit() and int(env_threads) > 0:
+            intra_threads = int(env_threads)
+        else:
+            intra_threads = min(2, cpu_cnt) if effective_use_gpu else min(4, cpu_cnt)
+        opts.intra_op_num_threads = intra_threads
+        opts.inter_op_num_threads = 1
+        if effective_use_gpu:
+            opts.add_session_config_entry('session.intra_op.allow_spinning', '0')
+        else:
+            opts.add_session_config_entry('session.intra_op.allow_spinning', '1')
+            opts.add_session_config_entry('session.intra_op.spin_duration_us', '1000')
+        opts.add_session_config_entry('session.inter_op.allow_spinning', '0')
+    else:
+        # 保持 Windows 原有策略不变
+        opts.add_session_config_entry('session.intra_op.allow_spinning', '0')
+        opts.add_session_config_entry('session.inter_op.allow_spinning', '0')
     return opts
 
 
@@ -162,13 +191,13 @@ def create_session(
             f"Model file not found: {model_path}. "
             f"Please download models first: python scripts/download_models.py"
         )
-    if sess_options is None:
-        sess_options = _default_session_options()
     session_providers = build_providers(
         use_gpu=use_gpu,
         gpu_id=gpu_id,
         providers=providers,
     )
+    if sess_options is None:
+        sess_options = _default_session_options(effective_use_gpu=_providers_use_gpu(session_providers))
     log.info("Creating ONNX session: {}, providers={}", model_path, session_providers)
     try:
         return InferenceSession(

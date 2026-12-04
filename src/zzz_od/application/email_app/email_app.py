@@ -30,7 +30,7 @@ class EmailApp(ZApplication):
         """
         self._esc_menu_attempts: int = 0
 
-    @operation_node(name='返回大世界', is_start_node=True)
+    @operation_node(name='初始化返回大世界', is_start_node=True)
     def back_at_first(self) -> OperationRoundResult:
         self._esc_menu_attempts = 0
         screen_name = self.check_and_update_current_screen(self.last_screenshot)
@@ -39,17 +39,19 @@ class EmailApp(ZApplication):
         op = BackToNormalWorld(self.ctx)
         return self.round_by_op_result(op.execute())
 
-    @node_from(from_name='返回大世界')
+    @node_from(from_name='初始化返回大世界')
     @operation_node(name='打开菜单', node_max_retry_times=6)
     def open_menu(self) -> OperationRoundResult:
         screen_name = self.check_and_update_current_screen(self.last_screenshot)
         if screen_name in ('菜单', '邮件'):
             return self.round_success(status=screen_name)
-        # 优先尝试 Esc 呼出菜单（避免 Wine/云游戏下 Alt+点击偶发触发系统菜单栏失焦）
-        if screen_name == '大世界-普通' and self._esc_menu_attempts < 2:
+        # Linux X11 / 云游戏键盘模式下优先尝试 Esc 呼出菜单，避免 Wine 下 Alt+点击偶发触发系统菜单栏失焦
+        is_x11 = hasattr(self.ctx.controller, 'x11')
+        is_gamepad = bool(getattr(self.ctx.controller, 'is_gamepad', False))
+        if is_x11 and not is_gamepad and screen_name == '大世界-普通' and self._esc_menu_attempts < 2:
             self._esc_menu_attempts += 1
             self.ctx.controller.active_window()
-            self.ctx.controller.key_press('escape')
+            self.ctx.controller.btn_controller.tap('escape')
             return self.round_retry(status='Esc呼出菜单', wait=1.2)
         return self.round_by_goto_screen(screen_name='菜单')
 

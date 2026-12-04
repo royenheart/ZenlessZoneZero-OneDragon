@@ -224,16 +224,18 @@ class LinuxX11ControllerBase(ControllerBase):
             return False
         scr_pos = self.game_win.get_scaled_game_pos(target)
         try:
-            if pc_alt:
-                self.game_win.active()
-                self.x11.key_down('alt')
-                time.sleep(0.25)
-                self.x11.mouse_move(scr_pos.x, scr_pos.y)
-                time.sleep(0.05)
+            alt_held = False
             try:
+                if pc_alt:
+                    self.game_win.active()
+                    self.x11.key_down('alt')
+                    alt_held = True
+                    time.sleep(0.25)
+                    self.x11.mouse_move(scr_pos.x, scr_pos.y)
+                    time.sleep(0.05)
                 self.x11.mouse_click(scr_pos.x, scr_pos.y, button='left', press_time=max(0.05, float(press_time)))
             finally:
-                if pc_alt:
+                if alt_held:
                     time.sleep(0.08)
                     self.x11.key_up('alt')
                     time.sleep(0.05)

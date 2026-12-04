@@ -1,3 +1,4 @@
+import itertools
 import os
 import threading
 import time
@@ -19,9 +20,11 @@ from one_dragon.base.matcher.ocr.ocr_match_result import OcrMatchResult
 from one_dragon.base.matcher.ocr.ocr_matcher import OcrMatcher
 from one_dragon.base.web.common_downloader import CommonDownloaderParam
 from one_dragon.base.web.zip_downloader import ZipDownloader
-from one_dragon.utils import os_utils, str_utils
+from one_dragon.utils import gpu_executor, os_utils, str_utils
 from one_dragon.utils.i18_utils import gt
 from one_dragon.utils.log_utils import log
+
+_GLOBAL_MODEL_GEN = itertools.count(1)
 
 DEFAULT_OCR_MODEL_NAME: str = 'ppocrv6'
 PPOCRV6_MODEL_NAME: str = 'ppocrv6'
@@ -173,8 +176,18 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
         )
         self._ocr_param: OnnxOcrParam = ocr_param
         self._model = None
+        self._cpu_model = None
+        self._gpu_model = None
+        self._model_generation: int = next(_GLOBAL_MODEL_GEN)
+        env_min_px = os.environ.get('OD_OCR_GPU_MIN_PIXELS', '').strip()
+        self._gpu_min_pixels: int = int(env_min_px) if env_min_px.isdigit() else 64_000
         self._init_lock = threading.Lock()
+        self._infer_lock = threading.RLock()
         self._loading: bool = False
+
+    @property
+    def model_generation(self) -> int:
+        return self._model_generation
 
     @staticmethod
     def _rect_from_anchor(anchor_position) -> tuple[int, int, int, int] | None:
@@ -218,14 +231,12 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
             on_source_failure: Callable[[str], None] | None = None,
             fallback_on_slow: bool = False,
             ) -> bool:
+        # 先检查模型文件和下载模型（耗时网络 I/O 放在 gpu_executor 外部，避免阻塞其他任务）
         with self._init_lock:
             log.info('正在加载OCR模型')
-
-            if self._model is not None:
+            if self._cpu_model is not None or self._model is not None:
                 log.info('加载OCR模型完毕')
                 return True
-
-            # 先检查模型文件和下载模型
             done: bool = self.download(
                 source_order=source_order,
                 proxy_url=proxy_url,
@@ -240,37 +251,140 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
                 log.error('下载OCR模型失败')
                 return False
 
-            # 加载模型
-            from onnxocr.onnx_paddleocr import ONNXPaddleOcr
+        # 所有会话创建与发布均通过 gpu_executor 串行执行，彻底消除与 cleanup/update_use_gpu/DirectML 的锁序反转死锁
+        from onnxocr.onnx_paddleocr import ONNXPaddleOcr
 
-            try:
-                args = self._ocr_param.to_dict()
-                self._model = ONNXPaddleOcr(**args)
-                log.info('加载OCR模型完毕')
-                return True
-            except Exception:
-                if self._ocr_param.use_gpu:
-                    log.warning('GPU OCR模型加载失败，自动回退至 CPUExecutionProvider', exc_info=True)
-                    try:
-                        self._ocr_param.use_gpu = False
-                        args = self._ocr_param.to_dict()
-                        self._model = ONNXPaddleOcr(**args)
-                        log.info('加载OCR模型完毕 (CPU fallback)')
-                        return True
-                    except Exception:
-                        log.error('OCR模型 CPU 回退加载出错', exc_info=True)
-                        return False
-                log.error('OCR模型加载出错', exc_info=True)
+        def _load_and_publish() -> bool:
+            with self._infer_lock:
+                if self._cpu_model is not None or self._model is not None:
+                    log.info('加载OCR模型完毕')
+                    return True
+                try:
+                    base_args = self._ocr_param.to_dict()
+                    cpu_args = dict(base_args)
+                    cpu_args['use_gpu'] = False
+                    cpu_model = ONNXPaddleOcr(**cpu_args)
+
+                    gpu_model = None
+                    if self._ocr_param.use_gpu:
+                        try:
+                            cand_gpu = ONNXPaddleOcr(**base_args)
+                            if self._is_gpu_backed(cand_gpu, check_cls=bool(self._ocr_param.use_angle_cls)):
+                                gpu_model = cand_gpu
+                                log.info('已启用混合 OCR 自动调度: 大图(>=%dpx)->GPU, 小裁片/单行->CPU', self._gpu_min_pixels)
+                            else:
+                                del cand_gpu
+                                log.info('GPU Provider 未生效，OCR 保持使用 CPUExecutionProvider')
+                        except Exception:
+                            log.warning('GPU OCR模型加载失败，自动回退至 CPUExecutionProvider', exc_info=True)
+
+                    self._cpu_model = cpu_model
+                    self._gpu_model = gpu_model
+                    self._model = gpu_model if gpu_model is not None else cpu_model
+                    self._model_generation = next(_GLOBAL_MODEL_GEN)
+                    log.info('加载OCR模型完毕')
+                    return True
+                except Exception:
+                    log.error('OCR模型加载出错', exc_info=True)
+                    return False
+
+        try:
+            return gpu_executor.run_sync(_load_and_publish)
+        except RuntimeError:
+            return _load_and_publish()
+
+    @staticmethod
+    def _is_gpu_backed(model, *, check_cls: bool = False) -> bool:
+        try:
+            det_provs = model.text_detector.det_onnx_session.get_providers()
+            rec_provs = model.text_recognizer.rec_onnx_session.get_providers()
+            if not det_provs or det_provs[0] == 'CPUExecutionProvider':
                 return False
+            if not rec_provs or rec_provs[0] == 'CPUExecutionProvider':
+                return False
+            if check_cls and getattr(model, 'text_classifier', None) is not None:
+                cls_provs = model.text_classifier.cls_onnx_session.get_providers()
+                if not cls_provs or cls_provs[0] == 'CPUExecutionProvider':
+                    return False
+            return True
+        except Exception:
+            return False
+
+    def _run_model_ocr_with_gen(
+        self,
+        image: MatLike,
+        *,
+        det: bool = True,
+        rec: bool = True,
+        cls: bool = False,
+    ) -> tuple[list, int | None]:
+        """统一 OCR 推理入口：返回 (结果, 实际执行时的模型代数)；若因并发重置未执行推理则代数为 None。"""
+        if self._cpu_model is None and self._model is None:
+            if not self.init_model():
+                return [], None
+
+        def _exec_locked() -> tuple[list, int | None]:
+            with self._infer_lock:
+                cpu_model = self._cpu_model
+                gpu_model = self._gpu_model
+                primary = self._model
+                if cpu_model is None and primary is None:
+                    return [], None
+
+                use_gpu_path = False
+                if gpu_model is not None and det:
+                    if image is not None and hasattr(image, 'shape') and len(image.shape) >= 2:
+                        if (int(image.shape[0]) * int(image.shape[1])) >= self._gpu_min_pixels:
+                            use_gpu_path = True
+
+                chosen = gpu_model if use_gpu_path else (cpu_model if cpu_model is not None else primary)
+                try:
+                    res = chosen.ocr(image, det=det, rec=rec, cls=cls)
+                    return res, self._model_generation
+                except Exception:
+                    if use_gpu_path and cpu_model is not None:
+                        log.warning('GPU OCR 运行异常，该模型周期内自动降级并重试 CPU', exc_info=True)
+                        self._gpu_model = None
+                        self._model = cpu_model
+                        self._model_generation = next(_GLOBAL_MODEL_GEN)
+                        res = cpu_model.ocr(image, det=det, rec=rec, cls=cls)
+                        return res, self._model_generation
+                    raise
+
+        try:
+            return gpu_executor.run_sync(_exec_locked)
+        except RuntimeError:
+            # 仅在进程退出 gpu_executor 已 shutdown 时兜底直接执行
+            return _exec_locked()
+
+    def _run_model_ocr(
+        self,
+        image: MatLike,
+        *,
+        det: bool = True,
+        rec: bool = True,
+        cls: bool = False,
+    ) -> list:
+        res, _gen = self._run_model_ocr_with_gen(image, det=det, rec=rec, cls=cls)
+        return res
+
+    def _reset_models_locked(self, *, new_use_gpu: bool | None = None) -> None:
+        with self._infer_lock:
+            if new_use_gpu is not None:
+                self._ocr_param.use_gpu = new_use_gpu
+            self._gpu_model = None
+            self._cpu_model = None
+            self._model = None
+            self._model_generation = next(_GLOBAL_MODEL_GEN)
 
     def cleanup(self) -> None:
         """
         释放底层模型实例资源，协助 GC 回收 ONNX 会话
         """
-        with self._init_lock:
-            if self._model is not None:
-                del self._model
-                self._model = None
+        try:
+            gpu_executor.run_sync(self._reset_models_locked)
+        except RuntimeError:
+            self._reset_models_locked()
 
     def update_use_gpu(self, use_gpu: bool) -> None:
         """
@@ -282,9 +396,10 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
         if self._ocr_param.use_gpu == use_gpu:
             return
 
-        self._ocr_param.use_gpu = use_gpu
-        del self._model
-        self._model = None
+        try:
+            gpu_executor.run_sync(self._reset_models_locked, new_use_gpu=use_gpu)
+        except RuntimeError:
+            self._reset_models_locked(new_use_gpu=use_gpu)
 
     def is_use_gpu(self) -> bool:
         return self._ocr_param.use_gpu
@@ -317,11 +432,9 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
         if image is None:
             log.warning('OCR输入的图片为None')
             return {}
-        if self._model is None and not self.init_model():
-            return {}
         start_time = time.time()
         result_map: dict = {}
-        scan_result_list: list = self._model.ocr(
+        scan_result_list: list = self._run_model_ocr(
             image,
             det=True,
             rec=True,
@@ -375,15 +488,15 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
         :param threshold: 匹配阈值
         :return: [[("text", "score"),]] 由于禁用了空格，可以直接取第一个元素
         """
-        if self._model is None and not self.init_model():
-            return ""
         start_time = time.time()
-        scan_result: list = self._model.ocr(
+        scan_result: list = self._run_model_ocr(
             image,
             det=False,
             rec=True,
             cls=self._ocr_param.use_angle_cls
         )
+        if not scan_result or not scan_result[0]:
+            return ""
         img_result = scan_result[0]  # 取第一张图片
         if len(img_result) > 1:
             log.debug("禁检测的OCR模型返回多个识别结果")  # 目前没有出现这种情况
@@ -438,31 +551,23 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
 
         return {key: all_match_result[key] for key in match_key if key in all_match_result}
 
-    def ocr(
+    def ocr_with_generation(
             self,
             image: MatLike,
             threshold: float = 0,
             merge_line_distance: float = -1,
-    ) -> list[OcrMatchResult]:
-        """
-        对图片进行OCR 返回所有识别结果
-
-        Args:
-            image: 图片
-            threshold: 匹配阈值
-            merge_line_distance: 多少行距内合并结果 -1为不合并 理论中文情况不会出现过长分行的 这里只是为了兼容英语的情况
-
-        Returns:
-            ocr_result_list: 识别结果列表
-        """
+    ) -> tuple[list[OcrMatchResult], int | None]:
+        """执行 OCR 并原子返回结果与实际使用的模型代数（若因并发重置未执行推理，代数为 None）。"""
+        if image is None:
+            return [], None
         start_time = time.time()
         ocr_result_list: list[OcrMatchResult] = []
 
-        scan_result_list: list = self._model.ocr(image, cls=False)
+        scan_result_list, used_gen = self._run_model_ocr_with_gen(image, det=True, rec=True, cls=False)
         if len(scan_result_list) == 0:
             if log.isEnabledFor(DEBUG):
                 log.debug('OCR结果 [] 耗时 %.2f', time.time() - start_time)
-            return ocr_result_list
+            return ocr_result_list, used_gen
 
         scan_result = scan_result_list[0]  # 只取第一张图片
         for anchor in scan_result:
@@ -494,6 +599,30 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
         if log.isEnabledFor(DEBUG):
             log.debug('OCR结果 %s 耗时 %.2f', [i.data for i in ocr_result_list], time.time() - start_time)
 
+        return ocr_result_list, used_gen
+
+    def ocr(
+            self,
+            image: MatLike,
+            threshold: float = 0,
+            merge_line_distance: float = -1,
+    ) -> list[OcrMatchResult]:
+        """
+        对图片进行OCR 返回所有识别结果
+
+        Args:
+            image: 图片
+            threshold: 匹配阈值
+            merge_line_distance: 多少行距内合并结果 -1为不合并 理论中文情况不会出现过长分行的 这里只是为了兼容英语的情况
+
+        Returns:
+            ocr_result_list: 识别结果列表
+        """
+        ocr_result_list, _used_gen = self.ocr_with_generation(
+            image,
+            threshold=threshold,
+            merge_line_distance=merge_line_distance,
+        )
         return ocr_result_list
 
     def _emit_debug_vision(
