@@ -225,6 +225,7 @@ class LinuxX11ControllerBase(ControllerBase):
         scr_pos = self.game_win.get_scaled_game_pos(target)
         try:
             if pc_alt:
+                self.game_win.active()
                 self.x11.key_down('alt')
                 time.sleep(0.25)
                 self.x11.mouse_move(scr_pos.x, scr_pos.y)
@@ -235,6 +236,8 @@ class LinuxX11ControllerBase(ControllerBase):
                 if pc_alt:
                     time.sleep(0.08)
                     self.x11.key_up('alt')
+                    time.sleep(0.05)
+                    self.game_win.active()
             return True
         except Exception as exc:
             log.error(f'X11 点击失败: {exc}')

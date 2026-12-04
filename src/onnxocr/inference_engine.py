@@ -28,7 +28,7 @@ class EP(Enum):
 
 DEFAULT_CPU_EP_CFG: dict[str, Any] = {}
 DEFAULT_CUDA_EP_CFG: dict[str, Any] = {
-    "cudnn_conv_algo_search": "DEFAULT",
+    "cudnn_conv_algo_search": "HEURISTIC",
     "device_id": 0,
 }
 DEFAULT_DML_EP_CFG: dict[str, Any] = {}

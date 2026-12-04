@@ -249,6 +249,17 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
                 log.info('加载OCR模型完毕')
                 return True
             except Exception:
+                if self._ocr_param.use_gpu:
+                    log.warning('GPU OCR模型加载失败，自动回退至 CPUExecutionProvider', exc_info=True)
+                    try:
+                        self._ocr_param.use_gpu = False
+                        args = self._ocr_param.to_dict()
+                        self._model = ONNXPaddleOcr(**args)
+                        log.info('加载OCR模型完毕 (CPU fallback)')
+                        return True
+                    except Exception:
+                        log.error('OCR模型 CPU 回退加载出错', exc_info=True)
+                        return False
                 log.error('OCR模型加载出错', exc_info=True)
                 return False
 
