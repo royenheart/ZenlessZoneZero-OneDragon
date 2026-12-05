@@ -199,11 +199,16 @@ def create_session(
     if sess_options is None:
         sess_options = _default_session_options(effective_use_gpu=_providers_use_gpu(session_providers))
     log.info("Creating ONNX session: {}, providers={}", model_path, session_providers)
+    provider_names = [p[0] if isinstance(p, tuple) else p for p in session_providers]
     try:
-        return InferenceSession(
-            model_path,
-            sess_options=sess_options,
-            providers=session_providers,
+        from one_dragon.utils import gpu_executor
+        return gpu_executor.create_onnx_session(
+            lambda: InferenceSession(
+                model_path,
+                sess_options=sess_options,
+                providers=session_providers,
+            ),
+            provider_names,
         )
     except Exception as e:
         log.error("Failed to load model: {}, error: {}", model_path, e)

@@ -24,7 +24,7 @@ class TextClassifier(PredictBase):
         # 预热模型，避免因为算子懒加载导致前几次推理耗时增加 2-10 倍
         imgC, imgH, imgW = self.cls_image_shape
         dummy = np.zeros((1, imgC, imgH, imgW), dtype=np.float32)
-        self.cls_onnx_session.run(self.cls_output_name, {self.cls_input_name[0]: dummy})
+        self.run_onnx_session(self.cls_onnx_session, self.cls_output_name, {self.cls_input_name[0]: dummy})
 
     def resize_norm_img(self, img):
         imgC, imgH, imgW = self.cls_image_shape

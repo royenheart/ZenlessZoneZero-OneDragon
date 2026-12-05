@@ -30,7 +30,7 @@ class TextRecognizer(PredictBase):
         # 预热模型，避免因为算子懒加载导致前几次推理耗时增加 2-10 倍
         imgC, imgH, imgW = self.rec_image_shape[:3]
         dummy = np.zeros((1, imgC, imgH, imgW), dtype=np.float32)
-        self.rec_onnx_session.run(self.rec_output_name, {self.rec_input_name[0]: dummy})
+        self.run_onnx_session(self.rec_onnx_session, self.rec_output_name, {self.rec_input_name[0]: dummy})
 
     def resize_norm_img(self, img, max_wh_ratio):
         imgC, imgH, imgW = self.rec_image_shape

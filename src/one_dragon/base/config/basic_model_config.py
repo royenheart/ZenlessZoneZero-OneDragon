@@ -51,6 +51,28 @@ class BasicModelConfig(YamlConfig):
     def ocr_use_gpu(self, new_value: bool) -> None:
         self.update('ocr_use_gpu', new_value)
 
+    @property
+    def ocr_hybrid_dispatch(self) -> bool:
+        """可选高级开关：启用 CPU+GPU 按像素面积分流（默认关闭，保留单会话零额外内存行为）。"""
+        return bool(self.get('ocr_hybrid_dispatch', False))
+
+    @ocr_hybrid_dispatch.setter
+    def ocr_hybrid_dispatch(self, new_value: bool) -> None:
+        self.update('ocr_hybrid_dispatch', bool(new_value))
+
+    @property
+    def ocr_gpu_min_pixels(self) -> int:
+        """仅在 ocr_hybrid_dispatch=True 时生效：路由至 GPU 的最小裁片像素面积（H*W）。"""
+        try:
+            value = int(self.get('ocr_gpu_min_pixels', 64_000))
+            return max(0, value)
+        except (TypeError, ValueError):
+            return 64_000
+
+    @ocr_gpu_min_pixels.setter
+    def ocr_gpu_min_pixels(self, new_value: int) -> None:
+        self.update('ocr_gpu_min_pixels', max(0, int(new_value)))
+
     def using_old_model(self) -> bool:
         """是否有项目模型未使用推荐版本。"""
         return any(

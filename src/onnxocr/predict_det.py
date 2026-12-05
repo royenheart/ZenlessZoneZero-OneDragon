@@ -56,7 +56,7 @@ class TextDetector(PredictBase):
 
         # 预热模型，避免因为算子懒加载导致前几次推理耗时增加 2-10 倍
         dummy = np.zeros((1, 3, int(args.det_limit_side_len), int(args.det_limit_side_len)), dtype=np.float32)
-        self.det_onnx_session.run(self.det_output_name, {self.det_input_name[0]: dummy})
+        self.run_onnx_session(self.det_onnx_session, self.det_output_name, {self.det_input_name[0]: dummy})
 
     def order_points_clockwise(self, pts):
         rect = np.zeros((4, 2), dtype="float32")

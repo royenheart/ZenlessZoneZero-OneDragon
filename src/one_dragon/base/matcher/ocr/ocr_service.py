@@ -45,17 +45,20 @@ class OcrService:
         self,
         ocr_matcher: OcrMatcher,
         max_cache_size: int = 32,
+        max_cached_images: int = 5,
     ):
         """
         初始化OCR服务
 
         Args:
             ocr_matcher: OCR匹配器实例
-            max_cache_size: 最大缓存条目数
+            max_cache_size: 最大缓存条目数（允许单帧内多区域裁片并存）
+            max_cached_images: 最多保留的不同截图数量（限制多帧 1080p 内存占用）
         """
         self.ocr_matcher = ocr_matcher
         self._last_matcher = ocr_matcher
         self.max_cache_size = max_cache_size
+        self.max_cached_images = max(1, max_cached_images)
 
         # 缓存存储：key=图片ID，value为缓存条目
         self._cache_lock = threading.RLock()
@@ -64,11 +67,15 @@ class OcrService:
 
     def _clean_expired_cache(self) -> None:
         """
-        清除过期缓存
-        Returns:
-
+        清除过期缓存（同时受条目总数 max_cache_size 与不同截图数 max_cached_images 双重约束）
         """
-        while len(self._cache_list) > self.max_cache_size:
+        while (
+            len(self._cache_list) > self.max_cache_size
+            or len(self._cache) > self.max_cached_images
+        ):
+            if not self._cache_list:
+                self._cache.clear()
+                break
             oldest_entry = self._cache_list.pop(0)
             image_id = oldest_entry.image_id
 

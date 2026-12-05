@@ -98,6 +98,8 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
         self.ocr: OcrMatcher = OnnxOcrMatcher(
             OnnxOcrParam(
                 use_gpu=self.model_config.ocr_use_gpu,
+                hybrid_dispatch=self.model_config.ocr_hybrid_dispatch,
+                gpu_min_pixels=self.model_config.ocr_gpu_min_pixels,
                 det_limit_side_len=max(self.project_config.screen_standard_width, self.project_config.screen_standard_height),
             ),
             debug_trace_bus=self.debug_trace_bus,
@@ -612,6 +614,8 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
             OnnxOcrParam(
                 ocr_model_name=ocr_model_name,
                 use_gpu=self.model_config.ocr_use_gpu,
+                hybrid_dispatch=self.model_config.ocr_hybrid_dispatch,
+                gpu_min_pixels=self.model_config.ocr_gpu_min_pixels,
                 det_limit_side_len=max(self.project_config.screen_standard_width, self.project_config.screen_standard_height),
             ),
             debug_trace_bus=self.debug_trace_bus,
