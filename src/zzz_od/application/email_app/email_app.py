@@ -29,10 +29,12 @@ class EmailApp(ZApplication):
         注意初始化要全面 方便一个指令重复使用
         """
         self._esc_menu_attempts: int = 0
+        self._esc_menu_wait_rounds: int = 0
 
     @operation_node(name='初始化返回大世界', is_start_node=True)
     def back_at_first(self) -> OperationRoundResult:
         self._esc_menu_attempts = 0
+        self._esc_menu_wait_rounds = 0
         screen_name = self.check_and_update_current_screen(self.last_screenshot)
         if screen_name in ('菜单', '邮件'):
             return self.round_success(status=screen_name)
@@ -45,14 +47,19 @@ class EmailApp(ZApplication):
         screen_name = self.check_and_update_current_screen(self.last_screenshot)
         if screen_name in ('菜单', '邮件'):
             return self.round_success(status=screen_name)
-        # Linux X11 / 云游戏键盘模式下优先尝试单次 Esc 呼出菜单，等待 2.5s 避免云端延迟下连按将菜单重新关闭
+        # Linux X11 / 云游戏键盘模式下仅按一次 Esc，随后 0.5s 短轮询最多 5 轮（共 2.5s），避免盲等也避免连按误关菜单
         is_x11 = hasattr(self.ctx.controller, 'x11')
         is_gamepad = bool(getattr(self.ctx.controller, 'is_gamepad', False))
-        if is_x11 and not is_gamepad and screen_name == '大世界-普通' and self._esc_menu_attempts < 1:
-            self._esc_menu_attempts += 1
-            self.ctx.controller.active_window()
-            self.ctx.controller.btn_controller.tap('escape')
-            return self.round_retry(status='Esc呼出菜单', wait=2.5)
+        if is_x11 and not is_gamepad:
+            if self._esc_menu_attempts < 1 and screen_name == '大世界-普通':
+                self._esc_menu_attempts += 1
+                self._esc_menu_wait_rounds = 0
+                self.ctx.controller.active_window()
+                self.ctx.controller.btn_controller.tap('escape')
+                return self.round_wait(status='Esc呼出菜单', wait=0.5)
+            if self._esc_menu_attempts >= 1 and self._esc_menu_wait_rounds < 4:
+                self._esc_menu_wait_rounds += 1
+                return self.round_wait(status='等待菜单展开', wait=0.5)
         return self.round_by_goto_screen(screen_name='菜单')
 
     @node_from(from_name='打开菜单')
